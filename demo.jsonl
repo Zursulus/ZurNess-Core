@@ -1,0 +1,4 @@
+{"target": "report", "observed_target": "report", "request": "example", "observed_request": "example", "owner": "worker", "fresh": true, "verified": false, "effect": null, "complete": false, "events": [], "failures": 0, "running": true}
+{"target": "report", "observed_target": "report", "request": "example", "observed_request": "example", "owner": "worker", "fresh": true, "verified": true, "effect": false, "complete": false, "events": [], "failures": 2}
+{"target": "report", "observed_target": "report", "request": "example", "observed_request": "example", "owner": "worker", "fresh": true, "verified": true, "effect": true, "complete": true, "events": [], "failures": 0}
+{"target": "report", "observed_target": "report", "request": "example", "observed_request": "example", "owner": "worker", "fresh": true, "verified": true, "effect": true, "complete": true, "events": ["STOP"], "failures": 0}

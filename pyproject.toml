@@ -1,0 +1,14 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "zurness-core"
+version = "0.1.0rc1"
+description = "Deterministic next-step decisions for supervised work attempts"
+requires-python = ">=3.11"
+readme = "README.md"
+dependencies = []
+
+[tool.setuptools]
+packages = ["zurness_core"]
