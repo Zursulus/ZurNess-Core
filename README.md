@@ -1,73 +1,110 @@
 # ZurNess Core
 
-A small Python decision engine for supervisors of background jobs and AI agents.
-When a worker times out, a second submission can duplicate the job. Give the
-engine an observation and it returns a next step with a reason. The caller
-keeps the evidence, checks permissions and performs any action.
+**Should your agent try again, change its approach, or report success?**
+
+A tool writes a report, then the response times out. Sending the request again
+can create a duplicate. Asking the model to repeat the same failing step can
+waste tokens. And a worker saying “done” doesn't tell you whether the report exists.
+
+ZurNess Core is a small Python function for the point where your supervisor
+makes that decision. Give `decide()` the evidence for one attempt. It returns
+an action, a reason and a suggested next step. You keep your existing agent loop.
+
+- Check the original request before repeating an uncertain write.
+- Change strategy after two confirmed failures with no effect.
+- Report success only when fresh, matching evidence confirms the complete goal.
+
+Python 3.11+ · MIT · no runtime dependencies, model keys or service required.
 
 ## Try it in a minute
 
-Use Python 3.11 or later from the extracted folder. No runtime dependencies.
+From a shell with Git and Python 3.11+ (use `python3` if needed):
 
-    python -m zurness_core < demo.jsonl
-    python -m unittest discover -s tests
+```sh
+git clone https://github.com/Zursulus/ZurNess-Core.git
+cd ZurNess-Core
+python -m examples.scenarios
+```
 
-The four independent examples yield WAIT, REPLAN, DONE and HOLD.
-Each UTF-8 line produces one JSON object. Malformed JSON or duplicate keys
-produce RECONCILE. Bound input sizes in the calling application.
+Already in this checkout? Run just the last line. For a PR preview, check out
+the PR branch before running the examples.
 
-## Python API
+### What changes in three local simulations?
+
+| Same tool, different supervisor | Baseline | With Core | Measured result |
+| --- | --- | --- | --- |
+| Write commits but reply times out | 3 calls | 1 call → `RECONCILE` | Duplicate writes 2 → 0 |
+| Same format rejected twice | 3 calls | 2 calls → `REPLAN` | Redundant third call avoided |
+| Worker claims success without writing | 1 call → `DONE` | 1 call → `RECONCILE` | False completions 1 → 0 |
+
+The [simulator](examples/scenarios.py) runs each case once per policy with a new
+in-memory tool. The baseline trusts “done” and otherwise tries up to three times.
+The guarded supervisor allows a second call only after confirming the first
+format rejection had no effect. It stops at the decision shown above. A duplicate
+is any committed write beyond the first for the same goal. A false completion
+is a success report with zero writes.
+
+These are deterministic counts for this fixture. No LLM ran. Token savings,
+production reliability and latency are unmeasured. Stopping for a check still
+leaves work to do.
+
+## Plug it into a Python agent
+
+```mermaid
+flowchart TD
+    A[Agent calls tool] --> B[Supervisor reads status and checks output]
+    B --> C["decide(observation)"]
+    C --> D{Selected outcomes}
+    D -->|RECONCILE| E[Look up the original request]
+    D -->|REPLAN| F[Choose a different method]
+    D -->|DONE| G[Record evidence for this goal]
+```
+
+For example, a fresh status lookup identifies the attempt, but its effect is unknown:
 
 ```python
 from zurness_core import decide
 
-job = dict(target="report", observed_target="report", owner="worker",
-           request="attempt-1", observed_request="attempt-1", fresh=True,
-           failures=0, events=[], verified=False, effect=None,
-           complete=False, running=True)
-assert decide(job)["action"] == "WAIT"
-job.update(verified=True, effect=True, complete=True, running=False)
-assert decide(job)["goal_verified"]
+observation = dict(
+    target="report", observed_target="report", owner="writer",
+    request="r1", observed_request="r1", fresh=True,
+    verified=False, effect=None, complete=False, failures=0,
+    running=False, events=["TIMEOUT"],
+)
+result = decide(observation)
+assert result["action"] == "RECONCILE"
+assert result["retry"] is False
+print(result["next"])
 ```
 
-## Contract
+Keep the request ID. Check a trusted receipt or the actual output before
+deciding what to do next. The [agent example](examples/agent.py) runs two
+workers that both return “done”. Only the second has a matching, validated
+receipt. Run these commands from the repository root in a POSIX shell:
 
-Supply the fields above. The optional running flag defaults to false.
-Use nonblank string identifiers and a nonnegative integer failure count.
-The observer sets fresh and verified using independently obtained evidence.
-Effect means the expected change was observed. Use null while unknown.
-Complete means all requirements for this goal have been met.
-Boolean flags must be real booleans. Additional fields are ignored.
+```sh
+python -m examples.agent
+python -m zurness_core < demo.jsonl
+python -m unittest discover -s tests
+```
 
-* HOLD respects paused, forbidden, conflict or a stop event.
-* RECONCILE asks for the status of the same attempt if the evidence is
-  stale, uncertain, contradictory or missing. An expired running job also needs reconciliation.
-* RECOVER requests a recovery check for a confirmed dead worker.
-* PROTECT flags unresolved risk, unsafe or safe=false.
-* WAIT watches an attempt in progress.
-* REPLAN suggests another approach after two failures with no effect
-  or an invalid method. A running changed method may still need time.
-* CONTINUE records a verified intermediate effect.
-* DONE marks a verified complete effect for this goal only.
+Expect `RECONCILE` then `DONE` from the agent. The JSON Lines CLI separately
+returns `WAIT`, `REPLAN`, `DONE` and `HOLD`. Each UTF-8 line is independent.
+Malformed JSON or duplicate keys yield `RECONCILE`. Bound input sizes upstream.
 
-Events are ordered and case-sensitive. Stop events are STOP_REQUESTED, PAUSED,
-STOP, OWNER_HOLD, WRONG_SOURCE_SCOPE and SHA_MISMATCH. ID_CHANGED forces
-reconciliation. UNDER_ATTACK raises a risk, DEFENSE_RESUME clears it only
-with fresh verified evidence and safe=true. DEAD and DEATH flag a lost
-worker, RECOVERED clears that event with fresh verified evidence.
-The dead flag can also report loss, with fresh death_verified evidence.
-Error events FAIL, TIMEOUT, ABORT, NO_PROGRESS, PASS_0, LINK_MISSING,
-LOAD_XML_FAIL, WALK_FAIL, NPC_MISSING, BUY_FAIL and SELL_FAIL conflict with
-success. Unknown events require reconciliation. Use [] for ordinary success.
+**Trust boundary.** Your supervisor must verify evidence, group failures by
+method and cause, enforce permissions, and control retries in every layer.
+Core has no clock, persistence or network access. It never resubmits work.
+Even after `DONE`, respect `await_release` before reassigning the target.
+A decision cannot guarantee exactly-once execution.
 
-Every result includes version, action, reason, next, retry, goal_verified
-and await_release. Retry is always false. Respect await_release before
-reassigning even a completed goal. Never treat the decision as authorization.
-The function trusts caller-supplied facts and has no clock, storage,
-network access or identity verification. Do not pass untrusted worker
-claims directly as verified observations.
+[All eight actions and input contract](docs/contract.md) ·
+[How this fits with Temporal, LangGraph and Tenacity](docs/alternatives.md) ·
+[MIT license](LICENSE)
 
-## Contributing
+## Share a case
 
-Include a synthetic reproducer, expected action and a regression test.
-Avoid real task payloads. This project uses the [MIT License](LICENSE).
+[Open an issue](https://github.com/Zursulus/ZurNess-Core/issues/new) with a
+synthetic observation, expected action, actual action and reason. Which check
+would you run next? Omit credentials, real payloads and private identifiers.
+For a behavior change, include a regression test.
